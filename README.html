@@ -1,0 +1,810 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>E-Tender Project</title><style>body{font-family:Segoe UI,Arial,sans-serif;max-width:1000px;margin:30px auto;padding:0 20px;line-height:1.55;color:#222}h1{color:#1f3b57}h2{border-bottom:2px solid #1f3b57;padding-bottom:4px;margin-top:40px}table{border-collapse:collapse;margin:12px 0;width:100%}th,td{border:1px solid #ccc;padding:6px 10px;text-align:left;vertical-align:top}th{background:#eef3f8}code{background:#f3f3f3;padding:1px 5px;border-radius:4px}pre{background:#1e1e1e;color:#eee;padding:12px;border-radius:6px;overflow:auto}pre code{background:none;color:inherit}img{max-width:100%;border:1px solid #ddd;border-radius:6px}blockquote{background:#fff8e1;border-left:4px solid #f9a825;margin:0;padding:8px 14px}nav{background:#eef3f8;padding:10px 14px;border-radius:6px}</style></head><body><nav><b>Contents:</b> <a href="#guide">Guide</a> · <a href="#testing">Testing</a> · <a href="#report">Report corrections</a></nav><section id="guide"><h1>Secure and Privacy-Preserving E-Tender System</h1>
+<h3>Homomorphic Encryption (Paillier) + Digital Signatures (RSA) + ESP32 bidding terminal</h3>
+<p>B.Tech final-year project. This version follows the Phase I report.</p>
+<hr />
+<h2>1. What it does</h2>
+<p>Each bidder uses the <strong>ESP32 keypad terminal</strong>. The terminal checks the bidder's secret code, <strong>encrypts</strong> the amount with the tender's <strong>Paillier</strong> public key, and <strong>signs</strong> it with the bidder's <strong>RSA</strong> private key. That key was generated inside the ESP32 and never leaves it. Only the ciphertext and the signature go to the laptop.</p>
+<p>The laptop runs <strong><code>etender_final.py</code></strong>, which plays the <strong>Key Management Center</strong>, the <strong>Cloud</strong> and the <strong>Tender Authority</strong>:
+- The Cloud verifies every signature and stores <strong>only ciphertexts</strong>. After closing, it computes the <strong>encrypted sum</strong> and a <strong>randomly blinded comparison</strong> <code>E(r(Ba−Bb)+r′)</code> for every pair of bidders, then signs this result package.
+- The Authority (the only holder of the Paillier private key) verifies the package, decrypts <strong>only the signs</strong> to rank the bidders, re-checks the winner's signature, and decrypts <strong>only the winning bid and the average</strong>.
+- <strong>Losing bids are never decrypted by anyone.</strong> Every event goes into a hash-chained audit log.</p>
+<p><img alt="Architecture" src="docs/system_architecture.png" /></p>
+<hr />
+<h2>2. Folder contents</h2>
+<pre><code>E-Tender-Project/
+├── README.md                    &lt;- this guide (README.html = same, opens in a browser)
+├── firmware/etender_terminal/
+│   └── etender_terminal.ino     ESP32 terminal (User Site)
+├── software/
+│   ├── etender_final.py         KMC + Cloud + Authority, all modes
+│   └── requirements.txt         pyserial, matplotlib
+├── docs/
+│   ├── connection_diagram.png/.svg
+│   ├── system_architecture.png/.svg
+│   ├── REPORT_CORRECTIONS.md    text to change in the report (LCD, no LEDs, your pins)
+│   └── TESTING.md               test results and the hardware test checklist
+└── old_versions/                earlier Phase 3-5 builds (for reference only)
+</code></pre>
+<hr />
+<h2>3. Hardware and wiring (unchanged from your build)</h2>
+<table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Pin</th>
+<th>ESP32</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>16x2 LCD with I2C backpack (0x27)</td>
+<td>SDA / SCL</td>
+<td>GPIO 21 / GPIO 22</td>
+</tr>
+<tr>
+<td></td>
+<td>VCC / GND</td>
+<td>as wired and tested in Phase 1 (normally VIN 5 V / GND)</td>
+</tr>
+<tr>
+<td>Keypad rows R1–R4</td>
+<td></td>
+<td>GPIO 13, 12, 14, 27</td>
+</tr>
+<tr>
+<td>Keypad columns C1–C4</td>
+<td></td>
+<td>GPIO 26, 25, 33, 32</td>
+</tr>
+<tr>
+<td>Buzzer</td>
+<td>+ / −</td>
+<td>GPIO 23 / GND</td>
+</tr>
+<tr>
+<td>Laptop</td>
+<td>USB</td>
+<td>power + serial, 115200 baud</td>
+</tr>
+</tbody>
+</table>
+<p>No LEDs. Pass/fail feedback is given on the LCD and the buzzer.
+GPIO 12 is a boot-strapping pin: <strong>don't hold any keypad key while powering on or resetting</strong> the ESP32.</p>
+<p><img alt="Wiring" src="docs/connection_diagram.png" /></p>
+<hr />
+<h2>4. One-time software setup</h2>
+<p><strong>Arduino IDE</strong>
+1. Boards Manager: install <strong>esp32 by Espressif Systems</strong>.
+2. Library Manager: install <strong>Keypad</strong> (Mark Stanley) and <strong>LiquidCrystal I2C</strong> (Frank de Brabander).
+3. <code>Preferences</code> and <code>mbedTLS</code> are already part of the ESP32 board package.</p>
+<p><strong>Python (Anaconda)</strong>
+- Spyder console: <code>%pip install pyserial</code> and then restart the kernel. matplotlib is already included in Anaconda.
+- Or in Anaconda Prompt: <code>pip install -r requirements.txt</code></p>
+<hr />
+<h2>5. Run it</h2>
+<h3>A. Software only (no hardware needed)</h3>
+<p>Open <code>software/etender_final.py</code> in Spyder, set <code>MODE</code> at the top and press <strong>F5</strong>.
+Or in Anaconda Prompt: <code>cd software</code> then <code>python etender_final.py &lt;mode&gt;</code>.</p>
+<table>
+<thead>
+<tr>
+<th>MODE</th>
+<th>What you get</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>demo</code></td>
+<td>the nine-bidder tender of Table 4.4: L1 = Bidder-6, Rs. 25,49,000, average Rs. 26,12,444</td>
+</tr>
+<tr>
+<td><code>tests</code></td>
+<td>the 18 security and correctness tests of Table 4.6 → <code>output/test_results.csv</code></td>
+</tr>
+<tr>
+<td><code>performance</code></td>
+<td>Tables 4.7 and 4.8 + charts (Figs. 4.11 and 4.12) → <code>output/*.csv</code>, <code>output/chart_*.png</code> (takes about 1–2 min)</td>
+</tr>
+<tr>
+<td><code>all</code></td>
+<td>demo + tests + performance</td>
+</tr>
+</tbody>
+</table>
+<h3>B. Live tender on the keypad terminal (<code>MODE = "terminal"</code>)</h3>
+<ol>
+<li><strong>Upload the firmware:</strong> Arduino IDE → open <code>firmware/etender_terminal/etender_terminal.ino</code> → board <strong>ESP32 Dev Module</strong> (or DOIT ESP32 DEVKIT V1) → your COM port → <strong>Upload</strong>. Then <strong>close Arduino IDE</strong> (it blocks the COM port).</li>
+<li>The LCD shows <strong>WAITING LAPTOP</strong>.</li>
+<li>In <code>etender_final.py</code> set <code>MODE = "terminal"</code> (keep <code>PORT = None</code> to auto-detect, or set e.g. <code>"COM5"</code>) and press <strong>F5</strong>.</li>
+<li><strong>First run only:</strong> the ESP32 generates 9 RSA-1024 key pairs on-chip, about 1–3 s each. The LCD shows <strong>KEY GENERATION Bidder i/9</strong>. After that the keys load instantly from flash.</li>
+<li>The laptop prints the <strong>secret codes</strong> (also saved in <code>output/secret_codes.txt</code>) and the <strong>authority close code</strong>. New codes are made for every tender.</li>
+<li>The LCD shows <strong>BIDDING OPEN</strong>, then <strong>1/5 BIDDER NO.</strong></li>
+<li>Each bidder presses: <code>bidder no. #</code> → <code>code #</code> → <code>amount #</code> → <code>amount again #</code> → <code>#</code> to send.
+   The LCD shows ENCRYPTING → SIGNING → SENT TO CLOUD → <strong>✓ BID ACCEPTED, Receipt #n</strong>.</li>
+<li><strong>Close bidding</strong> using one of these:</li>
+<li>press <strong>D</strong>, enter the authority close code, then <strong>#</strong></li>
+<li>set <code>TIME_LIMIT_S</code> (for example 300) before starting</li>
+<li>press <strong>Ctrl+C</strong> in Spyder or the Prompt</li>
+<li>The laptop evaluates and prints the ranking, the winner and the average. The LCD shows <strong>L1: BIDDER n / Rs amount</strong>. The audit log and result are saved in <code>output/</code>.</li>
+</ol>
+<h3>C. Laptop-keyboard mode (<code>MODE = "hardware"</code>)</h3>
+<p>Same as B, but bidders type their code and amount in a <strong>hidden pop-up</strong> on the laptop. The ESP32 still checks the code, encrypts and signs. Leave the bidder number empty to close bidding.
+(In this mode the code and amount travel over USB before encryption, as noted in report 4.5.)</p>
+<h3>Unplugging the cable during bidding</h3>
+<p>Accepted bids stay at the cloud. Plug the terminal back in: the laptop compares the device's RSA public keys with the registered ones. A <strong>different device is rejected</strong>. The genuine one gets its state restored (bids already made, locked bidders) and bidding continues.</p>
+<hr />
+<h2>6. Keypad</h2>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Function</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0–9</td>
+<td>digits (code shown as <code>*</code>, amount always as a fixed <code>********</code>)</td>
+</tr>
+<tr>
+<td>#</td>
+<td>OK / next / send</td>
+</tr>
+<tr>
+<td>*</td>
+<td>delete last digit</td>
+</tr>
+<tr>
+<td>A</td>
+<td>cancel (nothing is sent)</td>
+</tr>
+<tr>
+<td>B</td>
+<td>status: tender, open/closed, bids, locked bidders</td>
+</tr>
+<tr>
+<td>C</td>
+<td>key guide</td>
+</tr>
+<tr>
+<td>D</td>
+<td>authority menu: close bidding with the authority code (from screen 1)</td>
+</tr>
+</tbody>
+</table>
+<p>3 wrong codes <strong>lock</strong> the bidder (3 wrong authority codes lock the D menu). A half-typed entry clears after <strong>45 s</strong>.</p>
+<hr />
+<h2>7. Serial protocol (report Table 3.2, 115200 baud, one text line per message)</h2>
+<table>
+<thead>
+<tr>
+<th>Message</th>
+<th>Direction</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PING</code> / <code>@PONG etender-esp32 2.0</code></td>
+<td>L→T / T→L</td>
+<td>discover the terminal</td>
+</tr>
+<tr>
+<td><code>KEYS &lt;bits&gt; &lt;count&gt;</code> / <code>@KEYTIME i ms</code>, <code>@PUB i N</code>, <code>@DONE</code></td>
+<td>L→T / T→L</td>
+<td>generate (first run) or load the keys, report public keys</td>
+</tr>
+<tr>
+<td><code>TENDER &lt;id&gt; &lt;n&gt;</code></td>
+<td>L→T</td>
+<td>Paillier public key of the tender</td>
+</tr>
+<tr>
+<td><code>CODE &lt;i&gt; &lt;hash&gt;</code>, <code>ADMIN &lt;hash&gt;</code></td>
+<td>L→T</td>
+<td>SHA-256 hashes of the secret codes</td>
+</tr>
+<tr>
+<td><code>OPEN &lt;count&gt;</code></td>
+<td>L→T</td>
+<td>open bidding</td>
+</tr>
+<tr>
+<td><code>@BID &lt;i&gt; &lt;C&gt; &lt;s&gt; &lt;ms&gt;</code></td>
+<td>T→L</td>
+<td>encrypted, signed bid (the only bid data that leaves the terminal)</td>
+</tr>
+<tr>
+<td><code>ACK &lt;i&gt; OK &lt;receipt&gt;</code> / <code>ACK &lt;i&gt; FAIL &lt;reason&gt;</code></td>
+<td>L→T</td>
+<td>cloud verdict on the LCD</td>
+</tr>
+<tr>
+<td><code>@AUTHFAIL &lt;i&gt; &lt;left&gt;</code>, <code>@LOCKED &lt;i&gt;</code>, <code>@ADMINFAIL &lt;left&gt;</code></td>
+<td>T→L</td>
+<td>wrong-code events for the audit log</td>
+</tr>
+<tr>
+<td><code>@CLOSEREQ</code> / <code>CLOSE</code></td>
+<td>T→L / L→T</td>
+<td>authority closes bidding</td>
+</tr>
+<tr>
+<td><code>RESULT &lt;winner&gt; &lt;amount&gt;</code></td>
+<td>L→T</td>
+<td>result on the LCD</td>
+</tr>
+<tr>
+<td><code>MARKBID i</code>, <code>LOCK i</code></td>
+<td>L→T</td>
+<td>restore state after reconnection</td>
+</tr>
+<tr>
+<td><code>AUTH i code</code>, <code>BID i amount</code>, <code>CANCEL</code></td>
+<td>L→T</td>
+<td>laptop-keyboard (hardware) mode</td>
+</tr>
+<tr>
+<td><code>RESETKEYS</code></td>
+<td>L→T</td>
+<td>erase the keys in flash (new device identity)</td>
+</tr>
+</tbody>
+</table>
+<p>Signed bid message (canonical JSON, sorted keys): <code>{"bidder_id":i,"cipher":"&lt;C&gt;","tender_id":"TND-2026-001"}</code>
+Code hash: <code>SHA-256(tender_id:bidder_id:code)</code>; authority code hash: <code>SHA-256(tender_id:AUTHORITY:code)</code></p>
+<hr />
+<h2>8. Settings at the top of <code>etender_final.py</code></h2>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>MODE</code></td>
+<td><code>"demo"</code></td>
+<td>demo / tests / performance / hardware / terminal / all</td>
+</tr>
+<tr>
+<td><code>PORT</code></td>
+<td><code>None</code></td>
+<td><code>None</code> = auto-detect, or <code>"COM5"</code></td>
+</tr>
+<tr>
+<td><code>KEY_BITS</code></td>
+<td>1024</td>
+<td>Paillier and laptop RSA key size</td>
+</tr>
+<tr>
+<td><code>TERMINAL_RSA_BITS</code></td>
+<td>1024</td>
+<td>bidder keys generated on the ESP32</td>
+</tr>
+<tr>
+<td><code>NUM_BIDDERS</code></td>
+<td>9</td>
+<td>bidders in the tender</td>
+</tr>
+<tr>
+<td><code>TIME_LIMIT_S</code></td>
+<td>0</td>
+<td>auto-close after N seconds (0 = off)</td>
+</tr>
+<tr>
+<td><code>PERF_REPEATS</code></td>
+<td>20</td>
+<td>repetitions per operation in performance mode</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>9. Troubleshooting</h2>
+<table>
+<thead>
+<tr>
+<th>Problem</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>"Terminal not found"</td>
+<td>close the Arduino IDE / Serial Monitor, check the cable, set <code>PORT = "COM5"</code></td>
+</tr>
+<tr>
+<td><code>Access is denied</code> / port busy</td>
+<td>another program has the COM port open: close it, or restart the Spyder kernel</td>
+</tr>
+<tr>
+<td>LCD stays on WAITING LAPTOP</td>
+<td>run <code>etender_final.py</code> in terminal or hardware mode</td>
+</tr>
+<tr>
+<td>LCD shows NOT REGISTERED</td>
+<td>bidding was opened before keys/codes were loaded: restart <code>etender_final.py</code></td>
+</tr>
+<tr>
+<td>LCD shows NO RESPONSE</td>
+<td>the laptop program stopped: start it again (accepted bids are kept only while it runs)</td>
+</tr>
+<tr>
+<td>ESP32 won't boot / upload</td>
+<td>don't hold a keypad key during reset (GPIO 12); hold BOOT if stuck on "Connecting…"</td>
+</tr>
+<tr>
+<td>Want new bidder keys</td>
+<td>send <code>RESETKEYS</code> (or erase flash), then run again</td>
+</tr>
+<tr>
+<td><code>pyserial is not installed</code></td>
+<td><code>%pip install pyserial</code> in Spyder, then restart the kernel</td>
+</tr>
+</tbody>
+</table></section><hr><section id="testing"><h1>Testing</h1>
+<h2>A. 18-case security and correctness suite: <code>MODE = "tests"</code> (report Table 4.6)</h2>
+<p>Result before delivery: <strong>18/18 PASS</strong> (1024-bit keys, 20 random nine-bidder tenders).</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Test case</th>
+<th>Expected</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Ciphertext tampered in transit</td>
+<td>Rejected: signature invalid</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Homomorphic modification (−Rs. 1,00,000 added)</td>
+<td>Rejected: signature invalid</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Bid signed with attacker's key</td>
+<td>Rejected</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>4</td>
+<td>Unregistered bidder</td>
+<td>Rejected</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Another bidder's ciphertext under own name</td>
+<td>Rejected</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>6</td>
+<td>Genuine signed bid</td>
+<td>Accepted</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>7</td>
+<td>Cloud receipt signature</td>
+<td>Valid</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>8</td>
+<td>Replayed / duplicate bid</td>
+<td>Rejected</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>9</td>
+<td>Result computation before deadline</td>
+<td>Refused</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>10</td>
+<td>Forged tender-close request</td>
+<td>Rejected</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>11</td>
+<td>Bid after deadline</td>
+<td>Rejected</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>12</td>
+<td>Tampered cloud result package</td>
+<td>Rejected by authority</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>13</td>
+<td>Forged winner-release request</td>
+<td>Rejected by cloud</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>14</td>
+<td>Same amount encrypted twice</td>
+<td>Different ciphertexts</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>15</td>
+<td>Cloud holds Paillier private key?</td>
+<td>No</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>16</td>
+<td>Audit-log chain integrity</td>
+<td>Intact</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>17</td>
+<td>Audit-log entry edited by insider</td>
+<td>Detected</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>18</td>
+<td>20 random 9-bidder tenders</td>
+<td>Winner, amount, ranking, average correct</td>
+<td>PASS</td>
+</tr>
+</tbody>
+</table>
+<h2>B. Demo: <code>MODE = "demo"</code> (report Table 4.4)</h2>
+<p>Ranking L1 = Bidder-6, L2 = Bidder-2, L3 = Bidder-4, L4 = Bidder-8, L5 = Bidder-9, L6 = Bidder-1, L7 = Bidder-3, L8 = Bidder-7, L9 = Bidder-5.
+Winner <strong>Rs. 25,49,000</strong>, average <strong>Rs. 26,12,444</strong>. Cross-check CORRECT, audit chain INTACT.</p>
+<h2>C. Firmware + laptop checked together before delivery</h2>
+<p>The real <code>etender_terminal.ino</code> was compiled on a PC against the real mbedTLS library (with stand-ins for the LCD, keypad and flash), connected to <code>etender_final.py</code> over a virtual serial port, and driven by scripted key presses:</p>
+<table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PING/@PONG discovery, on-chip key generation, @PUB registration</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>Keys loaded from flash on restart (no new generation)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>Bids from bidders 1, 2, 3, 6 encrypted, signed, verified, ACCEPTED on the LCD</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>Bidder 4: 3 wrong codes → LOCKED, reported to the audit log</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>Amount mismatch → MISMATCH, then accepted</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>Cable unplugged → same device reconnected → identity verified, state restored (BID EXISTS / ACCESS DENIED)</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>Different device plugged in → rejected, never opened for bidding</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>D + authority code → close → LCD "L1: BIDDER 6 / Rs 2549000", correct ranking and average</td>
+<td>PASS</td>
+</tr>
+<tr>
+<td>Hardware (pop-up) mode: accepted bid, wrong codes → locked, mismatch not sent, close</td>
+<td>PASS</td>
+</tr>
+</tbody>
+</table>
+<h2>D. Hardware checklist: fill in during your demo</h2>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Action</th>
+<th>Expected</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>First run in terminal mode</td>
+<td>KEY GENERATION 1/9 … 9/9, times printed</td>
+<td></td>
+</tr>
+<tr>
+<td>2</td>
+<td>Run again</td>
+<td>keys load instantly (no generation)</td>
+<td></td>
+</tr>
+<tr>
+<td>3</td>
+<td>Bidder with correct code, amount twice, send</td>
+<td>✓ BID ACCEPTED, Receipt #n</td>
+<td></td>
+</tr>
+<tr>
+<td>4</td>
+<td>Same bidder again</td>
+<td>✗ BID EXISTS</td>
+<td></td>
+</tr>
+<tr>
+<td>5</td>
+<td>3 wrong codes</td>
+<td>🔒 LOCKED</td>
+<td></td>
+</tr>
+<tr>
+<td>6</td>
+<td>Different amount on the confirm step</td>
+<td>✗ MISMATCH</td>
+<td></td>
+</tr>
+<tr>
+<td>7</td>
+<td>A during entry</td>
+<td>CANCELLED</td>
+<td></td>
+</tr>
+<tr>
+<td>8</td>
+<td>45 s without keys mid-entry</td>
+<td>SESSION TIMEOUT</td>
+<td></td>
+</tr>
+<tr>
+<td>9</td>
+<td>Unplug USB mid-tender, plug back</td>
+<td>bidding continues, earlier bids kept</td>
+<td></td>
+</tr>
+<tr>
+<td>10</td>
+<td>D + wrong authority code</td>
+<td>WRONG CODE, tries left</td>
+<td></td>
+</tr>
+<tr>
+<td>11</td>
+<td>D + correct authority code</td>
+<td>BIDDING CLOSED → L1: BIDDER n / Rs …</td>
+<td></td>
+</tr>
+<tr>
+<td>12</td>
+<td>Laptop console</td>
+<td>ranking, winner, average, audit chain INTACT</td>
+<td></td>
+</tr>
+</tbody>
+</table></section><hr><section id="report"><h1>Report corrections: make the report match your real hardware</h1>
+<p>The <strong>software and protocol now follow the report</strong>. Only the <strong>hardware</strong> is different: a 16x2 I2C LCD instead of the OLED, no LEDs, and different keypad and buzzer pins. Change these places in the report. Suggested replacement text is given in the right-hand column.</p>
+<h2>Abstract</h2>
+<table>
+<thead>
+<tr>
+<th>Find</th>
+<th>Replace with</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>"a 4x4 keypad, a 0.96-inch OLED display, status LEDs and a buzzer"</td>
+<td>"a 4x4 keypad, a 16x2 I2C LCD and a buzzer"</td>
+</tr>
+</tbody>
+</table>
+<h2>1.4 Objectives, item 5</h2>
+<table>
+<thead>
+<tr>
+<th>Find</th>
+<th>Replace with</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>"with keypad, OLED, LEDs and buzzer"</td>
+<td>"with keypad, 16x2 LCD and buzzer"</td>
+</tr>
+</tbody>
+</table>
+<h2>Table 3.2 (serial protocol)</h2>
+<table>
+<thead>
+<tr>
+<th>Find</th>
+<th>Replace with</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>"Cloud verdict shown on OLED/LEDs"</td>
+<td>"Cloud verdict shown on the LCD with buzzer feedback"</td>
+</tr>
+<tr>
+<td>"Display result on the OLED"</td>
+<td>"Display result on the LCD"</td>
+</tr>
+</tbody>
+</table>
+<p>Optionally add these rows (they exist in the firmware): <code>@ADMINFAIL &lt;left&gt;</code> (T→L, wrong authority code), <code>AUTH / BID / CANCEL</code> (L→T, laptop-keyboard mode), <code>RESETKEYS</code> (L→T, erase stored keys).</p>
+<h2>3.3(c) Terminal user-interface design</h2>
+<p>Add: "C = key guide." Replace "OLED" with "LCD" where it appears.</p>
+<h2>Table 3.3 Hardware components</h2>
+<table>
+<thead>
+<tr>
+<th>Row</th>
+<th>Replace with</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0.96-inch OLED, SSD1306, 128 x 64, I2C (0x3C), 3.3 V</td>
+<td><strong>16x2 character LCD with PCF8574 I2C backpack</strong>, HD44780 controller, I2C address 0x27, 5 V, 1, "Prompts, masked entry, result display"</td>
+</tr>
+<tr>
+<td>Active buzzer module 3-pin, 3.3–5 V</td>
+<td>Buzzer, 2-pin (+ to GPIO 23, − to GND), 1, Audible feedback</td>
+</tr>
+<tr>
+<td>LEDs + resistors</td>
+<td><strong>delete this row</strong></td>
+</tr>
+</tbody>
+</table>
+<h2>Table 3.4 Software tools</h2>
+<table>
+<thead>
+<tr>
+<th>Find</th>
+<th>Replace with</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>"Keypad, Adafruit SSD1306/GFX — Keypad scanning, OLED driver"</td>
+<td>"Keypad, LiquidCrystal I2C (Frank de Brabander) — keypad scanning, LCD driver"</td>
+</tr>
+<tr>
+<td>—</td>
+<td>add: "Preferences (ESP32 core) — NVS storage of on-chip bidder keys"</td>
+</tr>
+</tbody>
+</table>
+<h2>Table 3.5 Bill of materials</h2>
+<ul>
+<li>Replace row 3 with: <strong>16x2 LCD with I2C backpack (PCF8574)</strong>, qty 1, about Rs. 150–250.</li>
+<li><strong>Delete</strong> row 9 (LEDs) and row 10 (220 Ω resistors).</li>
+<li>Recalculate the total.</li>
+</ul>
+<h2>4.2(b) Firmware implementation, user-interface bullet</h2>
+<p>Replace with:</p>
+<blockquote>
+<p>"User interface: the Keypad library scans the 4x4 matrix and the LiquidCrystal_I2C library drives the 16x2 LCD over I2C (address 0x27). Custom LCD characters (tick, cross, padlock) and buzzer patterns give pass/fail feedback; no LEDs are used."</p>
+</blockquote>
+<p>Also update "about 28% of program flash (370 KB of 1.31 MB) and 6.8% of dynamic memory" and "about 560 lines". <strong>Copy the real numbers from the Arduino IDE output after you compile <code>etender_terminal.ino</code></strong> (the file is about 900 lines).</p>
+<h2>4.2(c) Hardware implementation, Table 4.3 Pin connections</h2>
+<p>Replace the whole table:</p>
+<table>
+<thead>
+<tr>
+<th>ESP32 pin</th>
+<th>Connected to</th>
+<th>Function</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GPIO 13, 12, 14, 27</td>
+<td>Keypad pins 1–4 (R1–R4)</td>
+<td>Keypad rows</td>
+</tr>
+<tr>
+<td>GPIO 26, 25, 33, 32</td>
+<td>Keypad pins 5–8 (C1–C4)</td>
+<td>Keypad columns</td>
+</tr>
+<tr>
+<td>GPIO 21 / GPIO 22</td>
+<td>LCD backpack SDA / SCL</td>
+<td>I2C bus</td>
+</tr>
+<tr>
+<td>GPIO 23</td>
+<td>Buzzer +</td>
+<td>Audible feedback</td>
+</tr>
+<tr>
+<td>VIN (5 V) / GND</td>
+<td>LCD backpack VCC / GND</td>
+<td>LCD supply (as wired)</td>
+</tr>
+<tr>
+<td>GND</td>
+<td>Buzzer −</td>
+<td>Common ground</td>
+</tr>
+<tr>
+<td>Micro-USB</td>
+<td>Laptop</td>
+<td>Power + serial 115200 baud</td>
+</tr>
+</tbody>
+</table>
+<p>Replace the sentence about strapping pins with:</p>
+<blockquote>
+<p>"GPIO pins avoid the USB serial pins (GPIO 1, 3), the input-only pins (GPIO 34–39) and GPIO 0, 2, 5 and 15. GPIO 12 (a strapping pin) is used as keypad row R2. It is left floating by the keypad at power-on, so no key must be held while the board resets."</p>
+</blockquote>
+<p><strong>Fig. 4.2:</strong> replace it with <code>docs/connection_diagram.png</code>.
+<strong>Fig. 4.3</strong> (PCB placement): redraw it if your PCB layout changed (LCD header instead of OLED, no LEDs).</p>
+<h2>4.2(d) Enclosure</h2>
+<p>The enclosure in the report has an OLED window and LED holes. For the LCD, the lid needs a window of about <strong>65 x 15 mm</strong> (16x2 viewing area) on a module of about <strong>80 x 36 mm</strong>, and no LED holes. Either update the enclosure model, or write: "The enclosure will be revised for the 16x2 LCD in Phase II."</p>
+<h2>4.2(e) Operating procedure</h2>
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Change</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>"install the 'Keypad' and 'LiquidCrystal I2C' libraries"</td>
+</tr>
+<tr>
+<td>2</td>
+<td>board "ESP32 Dev Module (DOIT ESP32 DEVKIT V1)"</td>
+</tr>
+<tr>
+<td>6</td>
+<td>"...watches for BID ACCEPTED on the LCD and the double beep" (no green LED)</td>
+</tr>
+<tr>
+<td>8</td>
+<td>"if the LCD is blank, adjust the contrast potentiometer on the I2C backpack and check the address (0x27)"</td>
+</tr>
+</tbody>
+</table>
+<h2>4.3(b) Hardware results</h2>
+<p>The figure placeholders say "(c) BID ACCEPTED with green LED, (d) result on the OLED". Change them to "(c) BID ACCEPTED on the LCD, (d) result on the LCD". Replace Table 4.5 with <strong>your own</strong> on-chip key-generation times: the laptop saves them to <code>output/esp32_keygen_times.csv</code> on the first terminal run.</p>
+<h2>Table 4.9 Attacks and defences</h2>
+<p>"Masked OLED entry" → "Masked LCD entry".</p>
+<h2>Table 4.11 Challenges</h2>
+<p>GPIO row: "Keypad, LCD and buzzer mapped to safe GPIOs; GPIO 12 used only as a keypad row input (Table 4.3)."</p>
+<h2>5.2 Phase II, item 1 and 5.4 Deliverables</h2>
+<p>"keypad/OLED/LED/buzzer interface" → "keypad/LCD/buzzer interface"
+"ESP32 bidding terminal with keypad, OLED, LEDs and buzzer" → "...with keypad, 16x2 LCD and buzzer"</p>
+<h2>References</h2>
+<p>Replace [23] and [24] with:
+- Hitachi, "HD44780U (LCD-II) Dot Matrix Liquid Crystal Display Controller/Driver," datasheet.
+- NXP Semiconductors, "PCF8574 Remote 8-bit I/O expander for I2C-bus," datasheet.</p>
+<h2>Numbers to re-measure on your hardware</h2>
+<p>Run <code>MODE = "performance"</code> on your laptop and copy the new <strong>Tables 4.7 and 4.8</strong> and <strong>Figs. 4.11 and 4.12</strong> from <code>output/</code>. Run <code>MODE = "tests"</code> for Table 4.6 / Fig. 4.10, and the first terminal run for Table 4.5.</p></section><hr></body></html>
